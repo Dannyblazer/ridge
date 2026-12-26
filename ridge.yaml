@@ -1,0 +1,54 @@
+base_url: http://localhost:8080
+environment: staging
+max_concurrency: 200
+max_rps: 100
+max_wait: 5s
+timeout: 10s
+ramp_up: 30s
+seed: 42
+auth:
+  headers: { Authorization: "Bearer {{token}}" }
+  steps:
+    # creates this virtual user's account so that login can succeed
+    - name: register
+      method: POST
+      path: /auth/signup
+      headers: &json { Content-Type: application/json }
+      payload: '{"email":"{{email}}","phone":"{{phone}}","password":"Passw0rd!"}'
+      expect: { status: 201 }
+    - name: login
+      method: POST
+      path: /auth/login
+      headers: *json
+      payload: '{"email":"{{email}}","password":"Passw0rd!"}'
+      expect: { status: 200 }
+      extract: { token: data.token }
+flows:
+  - name: onboarding
+    app_size: 50
+    steps:
+      - name: signup
+        method: POST
+        path: /auth/signup
+        headers: *json
+        payload: '{"email":"{{email}}","phone":"{{phone}}","password":"Passw0rd!"}'
+        expect: { status: 201 }
+        slow_threshold_ms: 800
+  - name: profile_update
+    app_size: 50
+    requires_auth: true
+    start_offset: 10s
+    steps:
+      - { name: update, method: PATCH, path: /me, headers: *json, payload: '{"name":"{{name}}"}', expect: { status: 200 } }
+  - name: posting
+    app_size: 50
+    requires_auth: true
+    steps:
+      - { name: create_post, method: POST, path: /posts, headers: *json, payload: '{"body":"hello {{index}}"}', expect: { status: 201 } }
+      - { name: feed, method: GET, path: /posts, expect: { status: 200 }, parallel: true }
+  - name: checkout
+    app_size: 20
+    requires_auth: true
+    steps:
+      - { name: create_order, method: POST, path: /orders, headers: *json, payload: '{"sku":"demo","qty":1}', expect: { status: 201 }, extract: { order: data.id } }
+      - { name: pay, method: POST, path: "/orders/{{order}}/pay", expect: { status: 200 }, think_time_ms: 500 }
