@@ -1,0 +1,58 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Ridge</title>
+<style>
+:root{color-scheme:light dark}body{font:15px/1.5 system-ui,sans-serif;max-width:60rem;margin:auto;padding:1rem}
+svg{width:100%;height:140px;border-bottom:1px solid gray;border-left:1px solid gray}
+polyline{fill:none;stroke-width:2;vector-effect:non-scaling-stroke}pre{white-space:pre-wrap}td,th{padding:0 1rem 0 0;text-align:right}
+</style>
+<h1>Ridge</h1><button id="stop">Stop run</button><div id="out">Waiting for results.</div>
+<script>
+const add=(p,tag,text)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;p.append(e);return e};
+const n=x=>x.toFixed(1), pct=(a,b)=>b?n(100*a/b)+"%":"0%", open=new Set();
+document.getElementById("stop").onclick=()=>fetch("/stop",{method:"POST"});
+function plot(out,pts,lines,unit){
+  const ns="http://www.w3.org/2000/svg",svg=document.createElementNS(ns,"svg");
+  svg.setAttribute("viewBox","0 0 100 100");svg.setAttribute("preserveAspectRatio","none");
+  const max=Math.max(1,...pts.flatMap(p=>lines.map(l=>p[l[0]]))),span=Math.max(1,pts.length-1);
+  for(const [k,col] of lines){
+    const l=document.createElementNS(ns,"polyline");l.setAttribute("stroke",col);
+    l.setAttribute("points",pts.map((p,i)=>`${100*i/span},${100-95*p[k]/max}`).join(" "));svg.append(l);
+  }
+  out.append(svg);
+  const key=add(out,"div",`0 to ${n(max)} ${unit} over ${pts.length}s. `);
+  for(const [k,col] of lines)add(key,"span",k+" ").style.color=col;
+}
+async function tick(){
+  const d=await (await fetch("/data")).json(),out=document.getElementById("out");
+  out.textContent="";
+  if(d.Degraded)add(out,"h2",`Run degraded (${d.Dropped} dropped)`);
+  add(out,"p",`Ridge: ${d.Health.Goroutines} goroutines, ${d.Health.HeapMB} MB heap, max timer lag ${n(d.Health.MaxLagMS)} ms`);
+  for(const f of d.Flows||[])add(out,"p",`${f.Name}: ${f.Started} started, ${f.Completed} completed, ${f.Failed} failed, ${f.Slow} slow, ${f.Affected} affected (${pct(f.Affected,f.Started)})`);
+  for(const c of d.Charts||[]){
+    add(out,"h3",c.Name);
+    add(out,"p",`${c.Requests} requests, ${n(c.Throughput)} req/s, ${n(c.ErrorRate)}% errors. Affected ${c.Affected} of ${c.Users} users who reached it (${pct(c.Affected,c.Users)}), ${c.Slow} slow. Queue p95 ${n(c.QueueP95)} ms, server p95 ${n(c.ServerP95)} ms.`);
+    if(c.Name.startsWith("endpoint:"))add(out,"p",c.Threshold?`Slow above ${n(c.Threshold)} ms`:"Slowness: not evaluated (no threshold or baseline)");
+    if(c.Baseline){
+      const t=add(out,"table"),row=(tag,v)=>{const r=add(t,"tr");v.forEach(x=>add(r,tag,x))};
+      row("th",["Metric","Baseline","Now","Change"]);
+      const now={...c.Total,Throughput:c.Throughput,ErrorRate:c.ErrorRate};
+      for(const k of ["Mean","P50","P95","P99","Throughput","ErrorRate"]){
+        const b=c.Baseline[k];row("td",[k,n(b),n(now[k]),b?n(100*(now[k]-b)/b)+"%":"n/a"]);
+      }
+    }
+    const p=c.Points||[];
+    plot(out,p,[["Mean","#888"],["P50","#2a7de1"],["P95","#d98200"],["P99","#d63b3b"],["Max","#8a4fd1"]],"ms");
+    plot(out,p,[["Throughput","#2a9d4b"]],"req/s");
+    plot(out,p,[["ErrorRate","#d63b3b"]],"% errors");
+  }
+  if(d.Failures){
+    add(out,"h2","Failures");
+    for(const g of d.Failures){
+      const id=`${g.Flow} / ${g.Step}, status ${g.Status||"none"}`,el=add(out,"details");
+      el.open=open.has(id);add(el,"summary",`${id}: ${g.Count}`);
+      el.ontoggle=()=>el.open?open.add(id):open.delete(id);
+      for(const x of g.Examples)add(el,"pre",`user ${x.User} at ${x.Sec}s: ${x.Error}`);
+    }
+  }
+}
+(async function loop(){await tick().catch(()=>{});setTimeout(loop,2000)})();
+</script>
