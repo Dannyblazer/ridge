@@ -1,0 +1,36 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Ridge</title>
+<style>
+:root{color-scheme:light dark}body{font:15px/1.5 system-ui,sans-serif;max-width:60rem;margin:auto;padding:1rem}
+svg{width:100%;height:160px;border-bottom:1px solid gray;border-left:1px solid gray}
+polyline{fill:none;stroke-width:2;vector-effect:non-scaling-stroke}pre{white-space:pre-wrap}
+</style>
+<h1>Ridge</h1><button id="stop">Stop run</button><div id="out">Waiting for results.</div>
+<script>
+const colors={Mean:"#888",P50:"#2a7de1",P95:"#d98200",P99:"#d63b3b"};
+const add=(p,tag,text)=>{const e=document.createElement(tag);if(text)e.textContent=text;p.append(e);return e};
+const n=x=>x.toFixed(1)+" ms";
+document.getElementById("stop").onclick=()=>fetch("/stop",{method:"POST"});
+async function tick(){
+  const d=await (await fetch("/data")).json(), out=document.getElementById("out");
+  out.textContent="";
+  if(d.Degraded)add(out,"h2","Run degraded: requests queued or dropped ("+d.Dropped+" dropped)");
+  for(const f of d.Flows||[])add(out,"p",`${f.Name}: ${f.Started} started, ${f.Completed} completed, ${f.Failed} failed, ${f.Slow} slow, ${f.Affected} affected (${(100*f.Affected/f.Started).toFixed(1)}%)`);
+  for(const c of d.Charts||[]){
+    add(out,"h3",c.Name);
+    add(out,"p",`${c.Requests} requests, ${c.Errors} errors, ${(c.Requests/Math.max(1,(c.Points||[]).length)).toFixed(1)} req/active s. p95 total ${n(c.Total.P95)}, server ${n(c.ServerP95)}, queue ${n(c.QueueP95)}`);
+    const pts=c.Points||[]; if(!pts.length)continue;
+    const max=Math.max(1,...pts.map(p=>p.P99)), lo=pts[0].Sec, span=Math.max(1,pts.at(-1).Sec-lo);
+    const ns="http://www.w3.org/2000/svg", svg=document.createElementNS(ns,"svg");
+    svg.setAttribute("viewBox","0 0 100 100");svg.setAttribute("preserveAspectRatio","none");
+    for(const [k,col] of Object.entries(colors)){
+      const l=document.createElementNS(ns,"polyline");l.setAttribute("stroke",col);
+      l.setAttribute("points",pts.map(p=>`${100*(p.Sec-lo)/span},${100-95*p[k]/max}`).join(" "));svg.append(l);
+    }
+    out.append(svg);
+    const key=add(out,"div",`0 to ${n(max)} over ${span}s. `);
+    for(const [k,col] of Object.entries(colors))add(key,"span",k+" ").style.color=col;
+  }
+  if(d.Failures){add(out,"h2","Failures (first 50)");add(out,"pre",d.Failures.join("\n"))}
+}
+setInterval(()=>tick().catch(()=>{}),2000);
+</script>
