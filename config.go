@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"regexp"
@@ -42,9 +43,13 @@ type Config struct {
 	Timeout        time.Duration `yaml:"timeout"`
 	RampUp         time.Duration `yaml:"ramp_up"`
 	Seed           int           `yaml:"seed"`
+	Spike          Spike         `yaml:"spike"`
+	DataCSV        string        `yaml:"data_csv"`
+	Cleanup        []Step        `yaml:"cleanup"`
 	Auth           struct {
 		Headers map[string]string `yaml:"headers"`
 		Steps   []Step            `yaml:"steps"`
+		Refresh []Step            `yaml:"refresh"`
 	} `yaml:"auth"`
 	Flows []Flow `yaml:"flows"`
 }
@@ -91,13 +96,15 @@ func checkSteps(steps []Step) error {
 }
 
 func loadConfig(path string) (*Config, error) {
-	f, err := os.Open(path)
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	if err := validate(raw); err != nil {
+		return nil, err
+	}
 	c := &Config{MaxConcurrency: 500, MaxWait: 5 * time.Second, Timeout: 30 * time.Second}
-	d := yaml.NewDecoder(f)
+	d := yaml.NewDecoder(bytes.NewReader(raw))
 	d.KnownFields(true)
 	if err := d.Decode(c); err != nil {
 		return nil, err
@@ -107,6 +114,11 @@ func loadConfig(path string) (*Config, error) {
 	}
 	if err := checkSteps(c.Auth.Steps); err != nil {
 		return nil, err
+	}
+	for _, steps := range [][]Step{c.Auth.Refresh, c.Cleanup} {
+		if err := checkSteps(steps); err != nil {
+			return nil, err
+		}
 	}
 	for _, fl := range c.Flows {
 		if fl.Name == "" || fl.AppSize <= 0 {

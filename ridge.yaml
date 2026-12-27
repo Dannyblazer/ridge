@@ -16,13 +16,19 @@ auth:
       headers: &json { Content-Type: application/json }
       payload: '{"email":"{{email}}","phone":"{{phone}}","password":"Passw0rd!"}'
       expect: { status: 201 }
-    - name: login
+    - &login
+      name: login
       method: POST
       path: /auth/login
       headers: *json
       payload: '{"email":"{{email}}","password":"Passw0rd!"}'
       expect: { status: 200 }
       extract: { token: data.token }
+  refresh: [*login]
+# spike: { at: 20s, over: 2s, percent: 30 }
+# data_csv: users.csv
+cleanup:
+  - { name: delete_user, method: DELETE, path: /me, expect: { status: 204 } }
 flows:
   - name: onboarding
     app_size: 50
