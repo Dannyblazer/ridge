@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/cookiejar"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -22,10 +21,6 @@ type Engine struct {
 
 	mu   sync.Mutex
 	next time.Time // next free rate-limit slot
-
-	data     []map[string]string
-	sessions []session
-	shard, shards int
 }
 
 func NewEngine(c *Config, runID string) *Engine {
@@ -77,11 +72,9 @@ func (e *Engine) Run(ctx context.Context) {
 		wg.Add(1)
 		go func(f Flow, base int) {
 			defer wg.Done()
-			for i, off := range offsets(f.AppSize, e.cfg.RampUp, e.cfg.Spike) {
-				if e.shards > 1 && (base+i)%e.shards != e.shard {
-					continue
-				}
-				at := start.Add(f.StartOffset + off)
+			gap := e.cfg.RampUp / time.Duration(f.AppSize)
+			for i := 0; i < f.AppSize; i++ {
+				at := start.Add(f.StartOffset + time.Duration(i)*gap)
 				if !sleepUntil(ctx, at) {
 					return
 				}
@@ -105,11 +98,6 @@ func (e *Engine) user(ctx context.Context, f Flow, idx int, at time.Time) {
 		"email": fmt.Sprintf("ridge-%s-%d@example.test", e.runID, idx),
 		"phone": fmt.Sprintf("+999%s%07d", e.runID[max(0, len(e.runID)-4):], idx),
 	}
-	if idx < len(e.data) {
-		for k, v := range e.data[idx] {
-			vars[k] = v
-		}
-	}
 	jar, _ := cookiejar.New(nil)
 	client := &http.Client{Transport: e.tr, Jar: jar, Timeout: e.cfg.Timeout}
 	e.rec.Started(f.Name)
@@ -124,11 +112,6 @@ func (e *Engine) user(ctx context.Context, f Flow, idx int, at time.Time) {
 			auth = e.cfg.Auth.Headers
 		}
 		_, ok = e.steps(ctx, client, f.Name, f.Name, f.Steps, auth, vars, idx, ready)
-	}
-	if len(e.cfg.Cleanup) > 0 {
-		e.mu.Lock()
-		e.sessions = append(e.sessions, session{client, vars})
-		e.mu.Unlock()
 	}
 	if ctx.Err() == nil {
 		e.rec.Finished(f.Name, ok)
@@ -154,24 +137,6 @@ func (e *Engine) steps(ctx context.Context, c *http.Client, flow, owner string, 
 		wg.Wait() // vars is only written after this point
 		if ctx.Err() != nil {
 			return ready, false
-		}
-		expired := func(r Result) bool { return r.Status == 401 && r.Err != "" }
-		if auth != nil && len(e.cfg.Auth.Refresh) > 0 && slices.ContainsFunc(results, expired) {
-			last := ready
-			for _, r := range results {
-				if r.Done.After(last) {
-					last = r.Done
-				}
-			}
-			at, ok := e.steps(ctx, c, "login", owner, e.cfg.Auth.Refresh, nil, vars, idx, last)
-			if !ok {
-				return at, false
-			}
-			for i, r := range results { // one retry only
-				if expired(r) {
-					results[i], found[i] = e.request(ctx, c, g[i], auth, vars, at)
-				}
-			}
 		}
 		ok := true
 		for i, r := range results {
