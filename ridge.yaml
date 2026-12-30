@@ -1,6 +1,6 @@
-base_url: http://localhost:8080
+base_url: http://localhost:8080/api
 environment: staging
-max_concurrency: 200
+max_concurrency: 300
 max_rps: 100
 max_wait: 5s
 timeout: 10s
@@ -12,43 +12,55 @@ auth:
     # creates this virtual user's account so that login can succeed
     - name: register
       method: POST
-      path: /auth/signup
+      path: /auth/register
       headers: &json { Content-Type: application/json }
-      payload: '{"email":"{{email}}","phone":"{{phone}}","password":"Passw0rd!"}'
+      payload: '{"email":"{{email}}","name":"user{{index}}","password":"Passw0rd!"}'
       expect: { status: 201 }
+      extract: { userID: user.id}
+    - name: email-verification
+      method: POST
+      path: /auth/confirm-email-test
+      headers: *json
+      payload: '{"user_id": "{{userID}}"}' # use the extracted user_id from register step here.
+      expect: { status: 202 }
     - name: login
       method: POST
       path: /auth/login
       headers: *json
       payload: '{"email":"{{email}}","password":"Passw0rd!"}'
       expect: { status: 200 }
-      extract: { token: data.token }
+      extract: { token: token }
 flows:
   - name: onboarding
-    app_size: 50
+    app_size: 300
     steps:
       - name: signup
         method: POST
-        path: /auth/signup
+        path: /auth/register
         headers: *json
-        payload: '{"email":"{{email}}","phone":"{{phone}}","password":"Passw0rd!"}'
+        payload: '{"email":"{{email}}","name":"user{{index}}","password":"Passw0rd!"}'
         expect: { status: 201 }
         slow_threshold_ms: 800
-  - name: profile_update
-    app_size: 50
-    requires_auth: true
-    start_offset: 10s
-    steps:
-      - { name: update, method: PATCH, path: /me, headers: *json, payload: '{"name":"{{name}}"}', expect: { status: 200 } }
-  - name: posting
-    app_size: 50
+  - name: authenticated_check
+    app_size: 300
     requires_auth: true
     steps:
-      - { name: create_post, method: POST, path: /posts, headers: *json, payload: '{"body":"hello {{index}}"}', expect: { status: 201 } }
-      - { name: feed, method: GET, path: /posts, expect: { status: 200 }, parallel: true }
-  - name: checkout
-    app_size: 20
-    requires_auth: true
-    steps:
-      - { name: create_order, method: POST, path: /orders, headers: *json, payload: '{"sku":"demo","qty":1}', expect: { status: 201 }, extract: { order: data.id } }
-      - { name: pay, method: POST, path: "/orders/{{order}}/pay", expect: { status: 200 }, think_time_ms: 500 }
+      - { name: me, method: GET, path: /auth/me, expect: { status: 200 } }
+  # - name: profile_update
+  #   app_size: 50
+  #   requires_auth: true
+  #   start_offset: 10s
+  #   steps:
+  #     - { name: update, method: PATCH, path: /me, headers: *json, payload: '{"name":"{{name}}"}', expect: { status: 200 } }
+  # - name: posting
+  #   app_size: 50
+  #   requires_auth: true
+  #   steps:
+  #     - { name: create_post, method: POST, path: /posts, headers: *json, payload: '{"body":"hello {{index}}"}', expect: { status: 201 } }
+  #     - { name: feed, method: GET, path: /posts, expect: { status: 200 }, parallel: true }
+  # - name: checkout
+  #   app_size: 20
+  #   requires_auth: true
+  #   steps:
+  #     - { name: create_order, method: POST, path: /orders, headers: *json, payload: '{"sku":"demo","qty":1}', expect: { status: 201 }, extract: { order: data.id } }
+  #     - { name: pay, method: POST, path: "/orders/{{order}}/pay", expect: { status: 200 }, think_time_ms: 500 }
