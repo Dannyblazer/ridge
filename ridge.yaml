@@ -1,6 +1,6 @@
 base_url: http://localhost:8080/api
 environment: staging
-max_concurrency: 200
+max_concurrency: 300
 max_rps: 100
 max_wait: 5s
 timeout: 10s
@@ -32,7 +32,7 @@ auth:
       extract: { token: token }
 flows:
   - name: onboarding
-    app_size: 200
+    app_size: 300
     steps:
       - name: signup
         method: POST
@@ -42,7 +42,7 @@ flows:
         expect: { status: 201 }
         slow_threshold_ms: 800
   - name: authenticated_check
-    app_size: 200
+    app_size: 300
     requires_auth: true
     steps:
       - { name: me, method: GET, path: /auth/me, expect: { status: 200 } }
